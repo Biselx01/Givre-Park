@@ -895,7 +895,7 @@ function sfx(t){if(!ac||!sndOn)return;const now=ac.currentTime;
 
 /* ---------- état joueur ---------- */
 // barème des points (utilisé par le calcul ET par l'écran Barème)
-const SC={deg:1.2,flip:900,inv:750,grab:450,air:120,sketch:0.5,clean:1.25,bt0:150,btS:160,btDeg:0.9,gr0:220,grS:380,grSlide:1.5,grRail:1.3,grLift:0.6,grDeg:2,bankT:2.4};
+const SC={deg:1.2,flip:900,inv:750,grab:450,air:120,sketch:0.5,clean:1.25,bt0:150,btS:160,btDeg:0.9,gr0:220,grS:380,grSlide:1.5,grRail:1.3,grLift:0.6,grDeg:2,bankT:2.4,grabMin:0.5,airMin:1,rep:0.5};
 const p={};let air=null,score=0,best=0,combo={pts:0,n:0,names:[],t:0};
 const bestKey=()=>'gp1-best'+(mapId==='park'?'':'-'+mapId)+(zen?'-zen':'');
 function loadBest(){best=0;try{best=+localStorage.getItem(bestKey())||0;}catch(e){}}loadBest();
@@ -908,7 +908,9 @@ function reset(){FIN=mapId==='pipe'?1000:1500;Object.assign(p,{rres:0,ps:0,pg:tr
 /* ---------- interface ---------- */
 const feed=$('feed');
 function toast(txt,cls){const d=document.createElement('div');d.className='t '+(cls||'good');d.textContent=txt;feed.appendChild(d);while(feed.children.length>1)feed.firstChild.remove();setTimeout(()=>d.remove(),2600);}
-function addTrick(name,pts){combo.pts+=Math.round(pts);combo.n++;combo.names.push(name);combo.t=SC.bankT;feed.textContent='';window.__cmbT=performance.now();sfx('ok');}
+function addTrick(name,pts){// même figure répétée dans le combo : moitié des points à chaque fois, et le multiplicateur ne monte pas
+ const base=name.replace(/ · (propre|rattrapé)$/,''),k=(combo.bases||[]).filter(q=>q===base).length;combo.bases=(combo.bases||[]).concat(base);
+ if(k){pts*=Math.pow(SC.rep,k);}else combo.n++;combo.pts+=Math.round(pts);combo.names.push(name);combo.t=SC.bankT;feed.textContent='';window.__cmbT=performance.now();sfx('ok');}
 function loseCombo(msg){if(combo.n){toast(msg||'Combo perdu','bad');}combo={pts:0,n:0,names:[],t:0};}
 function bank(){if(zen){combo={pts:0,n:0,names:[],t:0};return;}const v=combo.pts*combo.n;score+=v;toast('+'+fmt(v),'pts');sfx('bank');combo={pts:0,n:0,names:[],t:0};
  if(score>best){best=score;try{localStorage.setItem(bestKey(),best);}catch(e){}}}
@@ -963,12 +965,13 @@ function land(impact){const a=air;air=null;p.ground=true;p.landT=clamp(-impact/9
   if(Math.abs(k)%2===1)p.sw=!p.sw;p.rres=clamp(a.yaw-k*PI,-PI,PI);}
  const spin=Math.round(Math.abs(a.yaw)/PI)*180,flips=Math.round(Math.abs(a.pitch)/TAU);
  const v=Math.hypot(p.vx,p.vd);p.h=Math.atan2(p.vx,p.vd);
- if(spin<180&&!flips&&a.grab<0.15&&a.t<0.7&&!a.butter)return;
+ const gOk=a.grab>=SC.grabMin;// grab compté seulement s'il est tenu assez longtemps
+ if(spin<180&&!flips&&!a.butter&&a.t<SC.airMin)return;// petit saut sans rotation ni flip : ne compte pas (même grabé)
  let n=(sw0&&spin?'Switch ':'')+(a.butter?a.butter+' butter ':'')+(spin?spin+' ':'');
  if(flips)n+=(flips>1?(flips===2?'Double ':'Triple '):'')+(a.pitch>0?'Backflip ':'Frontflip ');
  if(a.inv&&spin){n=(sw0?'Switch ':'')+(a.butter?a.butter+' butter ':'')+(a.inv>1?(a.inv===2?'Double ':'Triple '):'')+(a.oa>0?'Cork ':'Misty ')+Math.floor(spin/100)+' ';}
- if(a.grab>=0.15){const gs=Object.entries(a.gt||{}).filter(q=>q[1]>0.12).map(q=>q[0]);n+=gs.length>1?gs.slice(0,2).join(' to '):a.gname;}if(!n.trim())n='Air '+a.t.toFixed(1)+' s';
- let pts=spin*SC.deg+flips*SC.flip+(spin?a.inv:0)*SC.inv+a.grab*SC.grab+a.t*SC.air;n=n.trim();if(sketch){pts*=SC.sketch;n+=' · rattrapé';}if(off<0.15&&Math.abs(pf)<0.2){pts*=SC.clean;n+=' · propre';}
+ if(gOk){const gs=Object.entries(a.gt||{}).filter(q=>q[1]>0.12).map(q=>q[0]);n+=gs.length>1?gs.slice(0,2).join(' to '):a.gname;}if(!n.trim())n='Air '+a.t.toFixed(1)+' s';
+ let pts=spin*SC.deg+flips*SC.flip+(spin?a.inv:0)*SC.inv+(gOk?a.grab*SC.grab:0)+a.t*SC.air;n=n.trim();if(sketch){pts*=SC.sketch;n+=' · rattrapé';}if(off<0.15&&Math.abs(pf)<0.2){pts*=SC.clean;n+=' · propre';}
  addTrick(n.trim(),pts);}
 function startGrind(r,t){const rel=wrapA((air?air.yaw:0)+(p.sw?PI:0)),q=Math.round(rel/(PI/2));
  const v=Math.max(4,p.vx*r.ux+p.vd*r.ud);p.grind={r,s:t*r.L,v,time:0,bal:(Math.random()-0.5)*0.3,nz:0,nt:0,st:Math.abs(q)%2===1,q};
@@ -1332,8 +1335,8 @@ function buildPts(){const f=v=>fmt(Math.round(v)),R=(a,b)=>`<div class="r"><span
  const rot=[180,360,540,720,900,1080,1260,1440].map(d=>R(d,f(d*SC.deg)));
  const fl=[['Backflip / Frontflip',1],['Double flip',2],['Triple flip',3]].map(q=>R(q[0],f(q[1]*SC.flip)));
  const ck=[['Cork 5 / Misty 5',540,1],['Cork 7 / Misty 7',720,1],['Cork 9 / Misty 9',900,1],['Double Misty 9',900,2],['Double Cork 10',1080,2],['Double Cork 12',1260,2],['Triple Cork 14',1440,3]].map(q=>R(q[0],f(q[1]*SC.deg+q[2]*SC.inv)));
- const gr=[R('N\'importe quel grab',f(SC.grab)+' / s'),R('Grab tenu 0,5 s',f(SC.grab*0.5)),R('Grab tenu 1 s',f(SC.grab))];
- const ai=[R('Temps en l\'air',f(SC.air)+' / s'),R('Air simple 1 s (sans figure)',f(SC.air)),R('Réception propre','× '+String(SC.clean).replace('.',',')),R('Réception rattrapée','× '+String(SC.sketch).replace('.',','))];
+ const gr=[R('N\'importe quel grab',f(SC.grab)+' / s'),R('Grab tenu moins de '+String(SC.grabMin).replace('.',',')+' s','0'),R('Grab tenu 0,5 s',f(SC.grab*0.5)),R('Grab tenu 1 s',f(SC.grab))];
+ const ai=[R('Temps en l\'air',f(SC.air)+' / s'),R('Air simple (sans rotation ni flip)','dès '+String(SC.airMin).replace('.',',')+' s en l\'air'),R('Air simple 1 s',f(SC.air)),R('Réception propre','× '+String(SC.clean).replace('.',',')),R('Réception rattrapée','× '+String(SC.sketch).replace('.',','))];
  const g=(t,k)=>(SC.gr0+t*SC.grS)*k;
  const rl=[R('Box 50-50, base',f(SC.gr0)+' + '+f(SC.grS)+' / s'),R('Box 50-50 · 2 s',f(g(2,1))),R('Rail 50-50 · 2 s (rail ×'+String(SC.grRail).replace('.',',')+')',f(g(2,SC.grRail))),R('Rail Slide 90 · 2 s (slide ×'+String(SC.grSlide).replace('.',',')+')',f(g(2,SC.grRail*SC.grSlide))),R('Ski levé tout du long','× '+String(1+SC.grLift).replace('.',',')),R('Rotation sur le rail',f(SC.grDeg)+' / degré'),R('360 sur le rail','+ '+f(360*SC.grDeg))];
  const bu=[R('Press, base',f(SC.bt0)+' + '+f(SC.btS)+' / s'),R('Press 1 s',f(SC.bt0+SC.btS)),R('Butter 180 (1 s)',f(SC.bt0+SC.btS+180*SC.btDeg)),R('Butter 360 (1 s)',f(SC.bt0+SC.btS+360*SC.btDeg))];
@@ -1341,11 +1344,11 @@ function buildPts(){const f=v=>fmt(Math.round(v)),R=(a,b)=>`<div class="r"><span
   S('Rotations',rot,String(SC.deg).replace('.',',')+' pt par degré. Le Switch donne le même nombre de points.')+
   S('Flips',fl,'Rotation + flip : les deux s\'additionnent (ex. 360 Backflip = '+f(360*SC.deg+SC.flip)+').')+
   S('Corks et mistys',ck,'Rotation + '+f(SC.inv)+' par inversion (tête en bas).')+
-  S('Grabs',gr,'Mute, Japan, Nose, Tail, Safety, Critical, Truck driver, skis croisés : tous valent pareil, c\'est le temps tenu qui compte. Enchaîner deux grabs (« X to Y ») cumule le temps.')+
+  S('Grabs',gr,'Mute, Japan, Nose, Tail, Safety, Critical, Truck driver, skis croisés : tous valent pareil, c\'est le temps tenu qui compte. Un petit saut à plat sans rotation ne compte pas, même grabé. Enchaîner deux grabs (« X to Y ») cumule le temps.')+
   S('En l\'air',ai,'Le temps en l\'air s\'ajoute à chaque saut, aussi en half-pipe. Propre = réception bien droite.')+
   S('Rails et box',rl,'Points = (base + temps) × bonus. Plus tu restes longtemps, plus ça monte.')+
   S('Butters',bu,'Au sol : spatules ou talons, et 0,9 pt par degré de pivot.')+
-  S('Combos',[R('Combo','total × nb de figures'),R('Ex. 3 figures à 1 000','3 000 × 3 = 9 000')],'Enchaîne sans rester plus de '+String(SC.bankT).replace('.',',')+' s au sol (rails compris). Les points sont encaissés quand tu t\'arrêtes d\'enchaîner. Une chute fait perdre tout le combo. En mode sans chute : pas de points.',1);}
+  S('Combos',[R('Combo','total × nb de figures'),R('Ex. 3 figures à 1 000','3 000 × 3 = 9 000'),R('Même figure répétée','× 0,5, multiplicateur bloqué')],'Enchaîne sans rester plus de '+String(SC.bankT).replace('.',',')+' s au sol (rails compris). Les points sont encaissés quand tu t\'arrêtes d\'enchaîner. Une chute fait perdre tout le combo. En mode sans chute : pas de points.',1);}
 const openPts=()=>{buildPts();$('pts').style.display='grid';$('pts').scrollTop=0;if(window.capAll)capAll();};
 $('ptsB').onclick=openPts;$('ptsP').onclick=openPts;$('ptsClose').onclick=()=>{$('pts').style.display='none';};$('helpClose').onclick=()=>{$('help').style.display='none';};
 $('zenB').onclick=()=>{zen=!zen;try{localStorage.setItem('gp_zen',zen?'1':'0');}catch(e){}loadBest();modeUI();showBest();};
