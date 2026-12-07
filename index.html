@@ -858,6 +858,41 @@ const SB={g:new T.Group(),anc:[],toe:[],ang:[0.26,-0.16],zf:[-0.27,0.27]};window
   const an=new T.Object3D();an.position.set(0,0.1,0.02);b.add(an);SB.anc.push(an);const tt=new T.Object3D();tt.position.set(0,0.03,-0.16);b.add(tt);SB.toe.push(tt);}
  // prises des grabs, dans le repère de la planche
  SB.grab=new T.Object3D();SB.g.add(SB.grab);SB.grab2=new T.Object3D();SB.g.add(SB.grab2);}
+// ===== flexion des skis et de la planche (butters, réceptions) =====
+// profil de la semelle dans le repère du ski (nez vers -z) : la partie sous la chaussure reste droite et se cabre,
+// l'avant (ou l'arrière) pressé se plie pour rester à plat sur la neige.
+function flexProf(z,pr,ld,snow){let y=0,sl=0;const ap=Math.abs(pr);
+ if(ap>0.01){const sg=pr>0?1:-1,u=-sg*z,a=snow?0.4:0.2,c=snow?0.68:0.74,h=snow?0.05:0.06,t=snow?0.26:0.32;let yy,du;
+  if(u<=a){yy=h+(a-u)*t;du=-t;}else if(u<c){const L=c-a,q=(u-a)/L;yy=h*(2*q*q*q-3*q*q+1)-t*L*(q*q*q-2*q*q+q);du=(h*(6*q*q-6*q)-t*L*(3*q*q-4*q+1))/L;}else{yy=0;du=0;}
+  y+=ap*yy;sl-=ap*du*sg;}
+ if(ld>0.01){const e=Math.abs(z)-(snow?0.32:0.24);if(e>0){const k=ld*(snow?0.06:0.075)/0.56;y+=k*e*e;sl+=2*k*e*Math.sign(z);}}
+ return[y,sl];}
+const FLX={m:[],cur:{pr:0,ld:0,snow:false},last:''};
+// découpe les triangles trop longs (dans l'axe du ski) pour que la flexion se voie, en gardant le style facetté
+function flexSub(g,m,mx){g=g.index?g.toNonIndexed():g.clone();const nm=Object.keys(g.attributes),A=nm.map(n=>g.attributes[n]),pi=nm.indexOf('position'),v=new T.Vector3();
+ const vt=i=>A.map(a=>Array.from(a.array.slice(i*a.itemSize,(i+1)*a.itemSize))),zo=q=>v.fromArray(q[pi]).applyMatrix4(m).z;
+ const mid=(p,q)=>p.map((x,j)=>{const r=x.map((e,k)=>(e+q[j][k])/2);if(nm[j]==='normal'){const l=Math.hypot(r[0],r[1],r[2])||1;r[0]/=l;r[1]/=l;r[2]/=l;}return r;});
+ const grp=g.groups.length?g.groups:[{start:0,count:g.attributes.position.count,materialIndex:0}],out=nm.map(()=>[]),ng=[];let n=0;
+ for(const G of grp){const st=[];for(let i=G.start;i<G.start+G.count;i+=3)st.push([vt(i),vt(i+1),vt(i+2)]);const s0=n;
+  while(st.length){const t=st.pop(),z=t.map(zo);let be=-1,bd=mx;for(let e=0;e<3;e++){const d=Math.abs(z[e]-z[(e+1)%3]);if(d>bd){bd=d;be=e;}}
+   if(be<0){for(const q of t)q.forEach((x,j)=>out[j].push(...x));n+=3;continue;}
+   const a=t[be],b=t[(be+1)%3],c=t[(be+2)%3],mm=mid(a,b);st.push([a,mm,c],[mm,b,c]);}
+  ng.push({start:s0,count:n-s0,materialIndex:G.materialIndex});}
+ const o=new T.BufferGeometry();nm.forEach((x,j)=>o.setAttribute(x,new T.Float32BufferAttribute(out[j],A[j].itemSize)));if(g.groups.length)for(const G of ng)o.addGroup(G.start,G.count,G.materialIndex);return o;}
+// prépare un mesh (enfant de root) : géométrie découpée, positions/normales de repos, z dans le repère root
+function flexAdd(mesh,root,mx){root.updateMatrixWorld(true);const m=new T.Matrix4().copy(root.matrixWorld).invert().multiply(mesh.matrixWorld);
+ const g=flexSub(mesh.geometry,m,mx);if(!g.attributes.normal)g.computeVertexNormals();mesh.geometry=g;const P=g.attributes.position,N=g.attributes.normal,n=P.count,zr=new Float32Array(n),v=new T.Vector3();
+ for(let i=0;i<n;i++)zr[i]=v.fromBufferAttribute(P,i).applyMatrix4(m).z;
+ const M3=new T.Matrix3().setFromMatrix4(m),Mi=M3.clone().invert(),up=new T.Vector3(0,1,0).applyMatrix3(Mi);
+ FLX.m.push({mesh,root,snow:root===SB.g,P0:Float32Array.from(P.array),N0:Float32Array.from(N.array),zr,M3,Mi,up});}
+function flexApply(){const c=FLX.cur,key=c.pr.toFixed(3)+c.ld.toFixed(3)+c.snow;if(key===FLX.last)return;FLX.last=key;const nv=new T.Vector3();
+ for(const F of FLX.m){if(F.snow!==c.snow)continue;const P=F.mesh.geometry.attributes.position,N=F.mesh.geometry.attributes.normal,pa=P.array,na=N.array,n=F.zr.length;
+  for(let i=0;i<n;i++){const [dy,sl]=flexProf(F.zr[i],c.pr,c.ld,c.snow),o=i*3;pa[o]=F.P0[o]+F.up.x*dy;pa[o+1]=F.P0[o+1]+F.up.y*dy;pa[o+2]=F.P0[o+2]+F.up.z*dy;
+   if(sl){nv.set(F.N0[o],F.N0[o+1],F.N0[o+2]).applyMatrix3(F.M3);const ca=1/Math.sqrt(1+sl*sl),sa=-sl*ca,y=nv.y*ca-nv.z*sa,z=nv.y*sa+nv.z*ca;nv.y=y;nv.z=z;nv.applyMatrix3(F.Mi).normalize();na[o]=nv.x;na[o+1]=nv.y;na[o+2]=nv.z;}
+   else{na[o]=F.N0[o];na[o+1]=F.N0[o+1];na[o+2]=F.N0[o+2];}}
+  P.needsUpdate=true;N.needsUpdate=true;F.mesh.geometry.computeBoundingSphere();}}
+const flexY=z=>flexProf(z,FLX.cur.pr,FLX.cur.ld,FLX.cur.snow);
+{const bm=SB.g.children.find(o=>o.isMesh);if(bm)flexAdd(bm,SB.g,0.05);}
 const UP=new T.Vector3(0,1,0);const tv=[V(),V(),V(),V(),V(),V(),V(),V()];
 function ik(a,b,L,pole,joint,end){const dv=tv[5].copy(b).sub(a);let D=dv.length();const mx=2*L*0.995;if(D>mx){dv.setLength(mx);D=mx;}end.copy(a).add(dv);
  const n=dv.clone().normalize(),pp=pole.clone().addScaledVector(n,-pole.dot(n)).normalize(),h=Math.sqrt(Math.max(L*L-D*D/4,0));joint.copy(a).addScaledVector(dv,0.5).addScaledVector(pp,h);}
@@ -866,9 +901,10 @@ const pose={crouch:0,lean:0,tuck:0,grab:0,gname:'Safety',arms:0,land:0,press:0,s
 function poseRider(dt,time){
  if(window.__PO)Object.assign(pose,window.__PO);
  const c=pose.crouch,tk=pose.tuck,lean=pose.lean,pr=pose.press;
- const feetY=0.13+tk*0.36;skis.position.y=tk*0.36;skis.rotation.x=-pr*0.22;if(skiM.length===2){skiM[0].rotation.y=-0.5*pose.cross;skiM[1].rotation.y=0.5*pose.cross;skiM[1].position.y=0.07*pose.cross;
-  for(let i=0;i<2;i++){const L=pose.lift[i];skiM[i].position.y=(i?0.07*pose.cross:0)+0.28*L;skiM[i].rotation.x=0.12*L;if(bootM[i]){bootM[i].position.y=0.072+0.28*L;bootM[i].rotation.x=0.12*L;}}}
- {const la=0.2*(pose.lift[0]-pose.lift[1]);SB.g.position.y=tk*0.36+pose.grab*0.12+0.72*Math.sin(Math.abs(la));SB.g.rotation.x=-pr*0.22+la;}
+ FLX.cur.pr=pr;FLX.cur.ld=pose.land;FLX.cur.snow=cfg.board==='snow';flexApply();
+ const feetY=0.13+tk*0.36;skis.position.y=tk*0.36;skis.rotation.x=0;if(skiM.length===2){skiM[0].rotation.y=-0.5*pose.cross;skiM[1].rotation.y=0.5*pose.cross;skiM[1].position.y=0.07*pose.cross;
+  for(let i=0;i<2;i++){const L=pose.lift[i];skiM[i].position.y=(i?0.07*pose.cross:0)+0.28*L;skiM[i].rotation.x=0.12*L;if(bootM[i]){const [fy,fs]=flexY(-0.03);bootM[i].position.y=0.072+0.28*L+fy;bootM[i].rotation.x=0.12*L-Math.atan(fs);}}}
+ {const la=0.2*(pose.lift[0]-pose.lift[1]);SB.g.position.y=tk*0.36+pose.grab*0.12+0.72*Math.sin(Math.abs(la));SB.g.rotation.x=la;for(let i=0;i<2;i++){const b=SB.anc[i]&&SB.anc[i].parent;if(!b)continue;const [fy,fs]=flexY(SB.zf[i]);b.position.y=0.038+fy;b.rotation.x=-Math.atan(fs);}}
  const oaOn=rpPose||air&&air.oa&&air.th>0.005;if(human.ok){if(!oaOn)tilt.rotation.z=lean;poseHuman(time);return;}
  const hipY=0.9-c*0.34-pose.land*0.3-Math.abs(pr)*0.08,hipZ=0.06*c-pr*0.2,th=0.25+c*0.45+tk*0.25+pose.grab*0.35-pr*0.15,br=Math.sin(time*1.7)*0.006;
  torso.position.set(0,hipY-0.02,hipZ);torso.rotation.set(-th,0,0);torso.scale.set(1+br,1,1+br);
@@ -1014,9 +1050,9 @@ function poseHuman(time){const H=human,B=H.B,c=pose.crouch,tk=pose.tuck,pr=pose.
  const bq=FR.getWorldQuaternion(new T.Quaternion()),X=_ax.set(1,0,0).applyQuaternion(bq).clone(),FWD=V().set(0,0,-1).applyQuaternion(bq),UPW=V().set(0,1,0).applyQuaternion(bq);
  const sc=pose.sc,feetY=0.16+tk*0.36,lk=H.lk,hip0=feetY+0.1+lk*(0.74-c*0.4*(1-sc)-pose.land*0.32-Math.abs(pr)*0.1-tk*0.12),hipY0=hip0+(feetY+0.1+lk*0.05-hip0)*sc,hipZ0=(0.08*c-pr*0.2+tk*0.05)*(1-sc)+sc*0.48*lk,th0=(0.18+c*0.55+pose.grab*0.4-pr*0.2)*(1-sc)+tk*0.3+sc*0.4;
  let hipY,hipZ,th;const st=window.__st??pose.stand;
- if(snow){SB.g.updateMatrixWorld(true);const gk=pose.grab,bY=SB.g.position.y+0.14,h0=bY+lk*(0.6-gk*0.32-c*0.25*(1-sc)-pose.land*0.3-Math.abs(pr)*0.06-tk*0.1),h1=h0+(bY+lk*0.32-h0)*sc;
+ if(snow){SB.g.updateMatrixWorld(true);const gk=pose.grab,bY=SB.g.position.y+0.14+0.5*(flexY(SB.zf[0])[0]+flexY(SB.zf[1])[0]),h0=bY+lk*(0.6-gk*0.32-c*0.25*(1-sc)-pose.land*0.3-Math.abs(pr)*0.06-tk*0.1),h1=h0+(bY+lk*0.32-h0)*sc;
   hipY=lerp(h1,bY+lk*0.8,st);hipZ=lerp((0.04*c+tk*0.04)*(1-sc)+sc*0.1*lk,0.02,st);th=lerp((0.1+c*0.3+pose.grab*0.75)*(1-sc)+tk*0.25+sc*0.3,0.04,st);}
- else{hipY=lerp(hipY0,feetY+0.1+lk*0.83,st);hipZ=lerp(hipZ0,0.03,st);th=lerp(th0,0.06,st);}
+ else{hipY=lerp(hipY0+0.7*flexY(0)[0],feetY+0.1+lk*0.83,st);hipZ=lerp(hipZ0,0.03,st);th=lerp(th0,0.06,st);}
  // bassin
  let hipX=0;if(snow&&pose.grab>0){const S=SG[pose.gname]||SG.Safety;hipX=(S.h===0?0:S.o[1])*0.5*pose.grab;}
  const hp=W(hipX,hipY,hipZ,hv[0]);B.Hips.parent.worldToLocal(hp);B.Hips.position.copy(hp);B.Hips.updateMatrixWorld(true);
@@ -1026,9 +1062,9 @@ function poseHuman(time){const H=human,B=H.B,c=pose.crouch,tk=pose.tuck,pr=pose.
  // jambes
  for(const side of['Left','Right']){const up=B[side+'UpLeg'],lg=B[side+'Leg'],ft=B[side+'Foot'],toe=B[side+'ToeBase'];
   const hpw=up.getWorldPosition(hv[1]),loc=FR.worldToLocal(hv[2].copy(hpw)),sx=snow?(side==='Left'?-1:1):(Math.sign(loc.x)||1);
-  const fi=sx<0?0:1,ank=snow?SB.anc[fi].getWorldPosition(hv[3]):W(sx*0.14,feetY+0.1+0.28*pose.lift[fi],0.02,hv[3]),pole=snow?hv[4].copy(FWD).addScaledVector(X,sx*0.25):hv[4].copy(FWD).addScaledVector(X,sx*0.15),kn=hv[5],en=hv[6];
+  const fi=sx<0?0:1,ank=snow?SB.anc[fi].getWorldPosition(hv[3]):W(sx*0.14,feetY+0.1+0.28*pose.lift[fi]+flexY(0.02)[0],0.02,hv[3]),pole=snow?hv[4].copy(FWD).addScaledVector(X,sx*0.25):hv[4].copy(FWD).addScaledVector(X,sx*0.15),kn=hv[5],en=hv[6];
   ik2(hpw,ank,H.L.th,H.L.sh,pole,kn,en);aim(up,lg,kn);aim(lg,ft,en);
-  const tt=snow?SB.toe[fi].getWorldPosition(hv[7]):W(sx*0.14,feetY+0.03,-0.16,hv[7]);aim(ft,toe,tt);}
+  const tt=snow?SB.toe[fi].getWorldPosition(hv[7]):W(sx*0.14,feetY+0.03+flexY(-0.16)[0],-0.16,hv[7]);aim(ft,toe,tt);}
  // bras
  for(const side of['Left','Right']){const ar=B[side+'Arm'],fa=B[side+'ForeArm'],hd=B[side+'Hand'];
   const sp=ar.getWorldPosition(hv[1]),sl=FR.worldToLocal(hv[2].copy(sp)),sx=snow?(side==='Left'?-1:1):(Math.sign(sl.x)||1);
@@ -1062,7 +1098,7 @@ try{const b=Uint8Array.from(atob(document.getElementById('skiGlb').textContent.t
  const col={White:new T.MeshPhysicalMaterial({color:'#d3141b',roughness:0.3,clearcoat:1,clearcoatRoughness:0.15}),Orange:new T.MeshPhysicalMaterial({color:'#b80f16',roughness:0.3,clearcoat:1,clearcoatRoughness:0.15}),Core:new T.MeshStandardMaterial({color:'#8e0d12',roughness:0.5}),Metal:new T.MeshStandardMaterial({color:'#b9bcc2',roughness:0.3,metalness:0.8}),Bindings:new T.MeshStandardMaterial({color:'#1a1b1f',roughness:0.45,metalness:0.3})};RM.skiCol=col;
  for(const s of skiM){s.geometry=new T.BufferGeometry();const grp=new T.Group();grp.scale.set(0.97,-1,-0.97);grp.position.set(0,0.022,-0.115);
   src.traverse(o=>{if(o.isMesh){const m=new T.Mesh(o.geometry,col[o.material.name]||col.White);m.castShadow=true;grp.add(m);}});s.add(grp);}
- for(const bd of skiBd)bd.visible=false;if(typeof applyCfg==='function')applyCfg();},e=>console.warn('skis',e));}catch(e){console.warn('skis',e);}
+ for(const bd of skiBd)bd.visible=false;try{for(const s of skiM)s.traverse(o=>{if(o.isMesh&&o!==s)flexAdd(o,s,0.06);});}catch(e){console.warn('flex',e);}if(typeof applyCfg==='function')applyCfg();},e=>console.warn('skis',e));}catch(e){console.warn('skis',e);}
 try{const b=Uint8Array.from(atob(document.getElementById('riderGlb').textContent.trim()),c=>c.charCodeAt(0));new GLTFLoader().parse(b.buffer,'',g=>{try{setupHuman(g);applyCfg();}catch(e){console.warn(e);}},e=>console.warn('modèle',e));}catch(e){console.warn('modèle',e);}
 
 /* ---------- particules, traces, neige qui tombe ---------- */
@@ -1074,6 +1110,8 @@ function emit(x,y,z,vx,vy,vz,life){const j=pI*3;pPos[j]=x;pPos[j+1]=y;pPos[j+2]=
 const SN=2600,sPos=new Float32Array(SN*3).fill(-9999),sVel=new Float32Array(SN*3),sLife=new Float32Array(SN);let sI=0;
 const sGeo=new T.BufferGeometry();sGeo.setAttribute('position',new T.BufferAttribute(sPos,3));
 const sprayP=new T.Points(sGeo,new T.PointsMaterial({size:0.5,map:dotTex,color:'#f4f8ff',transparent:true,depthWrite:false,opacity:0.95}));sprayP.frustumCulled=false;world.add(sprayP);
+// gerbe de neige d'un dérapage (réception de travers, fin de butter)
+function skidSpray(k){const n=Math.ceil(Math.min(k,1.6)*5),sd=Math.sign(p.rres||1);for(let i=0;i<n;i++)spray(p.x+(Math.random()-.5)*0.9,p.y+0.08,-(p.d+(Math.random()-.5)*0.9),sd*(3+Math.random()*7)*k+p.vx*0.3,1.2+Math.random()*3.5*k,-(p.vd*0.35+(Math.random()-.5)*3),0.8+Math.random()*0.7);}
 function spray(x,y,z,vx,vy,vz,life){const j=sI*3;sPos[j]=x;sPos[j+1]=y;sPos[j+2]=z;sVel[j]=vx;sVel[j+1]=vy;sVel[j+2]=vz;sLife[sI]=life;sI=(sI+1)%SN;}
 function updSpray(dt){for(let i=0;i<SN;i++){if(sLife[i]<=0)continue;sLife[i]-=dt;const j=i*3;if(sLife[i]<=0){sPos[j+1]=-9999;continue;}sVel[j+1]-=6*dt;const k=Math.exp(-0.7*dt);sVel[j]*=k;sVel[j+2]*=k;sPos[j]+=sVel[j]*dt;sPos[j+1]+=sVel[j+1]*dt;sPos[j+2]+=sVel[j+2]*dt;}sGeo.attributes.position.needsUpdate=true;}
 function burst(n,sp){const x=p.x,y=p.y+0.1,z=-p.d;for(let i=0;i<n;i++){const a=Math.random()*TAU,s=Math.random()*sp;emit(x,y,z,Math.cos(a)*s+p.vx*0.3,1+Math.random()*sp,Math.sin(a)*s-p.vd*0.3,0.6+Math.random()*0.6);}}
@@ -1161,9 +1199,12 @@ function isDiag(ix,iy){const m=Math.hypot(ix,iy),an=Math.atan2(Math.abs(iy),Math
 function takeoff(){const [ix,iy]=dz(input());air={t:0,yaw:0,pitch:0,sr:ix*10,fr:Math.abs(iy)>0.3?iy*7:0,grab:0,gname:null,sw:p.sw,butter:null,oa:0,th:0,inv:0,ph:0,phT:null};if(isDiag(ix,iy)){air.oa=Math.sign(iy);air.fr=0;}
  if(p.bt){air.yaw=p.bt.yaw;air.sr=Math.abs(p.bt.rate)>Math.abs(air.sr)?p.bt.rate:air.sr;air.fr=0;air.butter=p.bt.type;p.bt=null;}}
 function endButter(){const b=p.bt;p.bt=null;const yw=wrapA(b.yaw),off=Math.min(Math.abs(yw),PI-Math.abs(yw));
- if(off>1.2&&!zen){crash('Butter raté');return;}if(Math.abs(yw)>PI/2)p.sw=!p.sw;
+ if(off>1.45&&Math.abs(b.rate)<1.5&&!zen){crash('Butter raté');return;}
+ // on finit la rotation dans le sens où on tournait (comme à la réception), le reste se résorbe en douceur
+ const dir=Math.sign(b.rate||b.yaw||0);let k=Math.round(b.yaw/PI);if(off>0.35&&dir)k=dir>0?Math.ceil(b.yaw/PI-0.02):Math.floor(b.yaw/PI+0.02);
+ if(Math.abs(k)%2===1)p.sw=!p.sw;p.rres=clamp(b.yaw-k*PI,-PI,PI);p.rresK=off>0.6?4:7;
  const spin=Math.round(Math.abs(b.yaw)/PI)*180;if(spin===0&&b.t<0.5)return;
- addTrick(spin?b.type+' butter '+spin:b.type+' press '+b.t.toFixed(1)+' s',SC.bt0+b.t*SC.btS+spin*SC.btDeg);}
+ const sk=off>0.9;addTrick((spin?b.type+' butter '+spin:b.type+' press '+b.t.toFixed(1)+' s')+(sk?' · rattrapé':''),(SC.bt0+b.t*SC.btS+spin*SC.btDeg)*(sk?SC.sketch:1));}
 function releaseJump(){if(!running||paused||p.crash>0){p.charge=0;return;}const c=p.charge;p.charge=0;
  if(p.grind){const g=p.grind;endGrind(true);p.vy=2.0+1.0*c;return;}
  if(p.ground){p.ground=false;p.vy+=2.2+1.2*c;takeoff();sfx('land');return;}
@@ -1177,18 +1218,26 @@ function soft(msg){p.rres=0;p.grind=null;p.bt=null;air=null;const sp=Math.hypot(
  if(/sapin/i.test(msg)){p.x+=p.x>cx(p.d)?-1.2:1.2;}if(/paille/i.test(msg)){p.d+=1.4;}railOut();
  p.vd=Math.max(Math.abs(p.vd)*0.85,4);p.vx*=0.6;p.h=clamp(Math.atan2(p.vx,p.vd),-1,1);p.w=0;p.ground=true;p.y=surf(p.x,p.d);p.vy=0;p.railCd=0.5;burst(20,2);toast('Rattrapé','pts');}
 function land(impact){const a=air;air=null;p.ground=true;p.landT=clamp(-impact/9,0.15,1);addTrack(0);
- const yw=wrapA(a.yaw),off=Math.min(Math.abs(yw),PI-Math.abs(yw)),pf=wrapA(a.pitch);
- const uy=oaUp(a);if(!zen&&uy<0.4){crash('Chute !');return;}
- if(!zen&&(Math.abs(pf)>1.15||off>1.15)){crash(Math.abs(pf)>1.15?'Chute !':'Atterrissage de travers');return;}
- if(!zen&&impact<-15){crash('Réception trop dure');return;}
- const sketch=Math.abs(pf)>0.75||off>0.7||uy<0.72;if(zen&&(Math.abs(pf)>1.15||off>1.15)){p.h=clamp(Math.atan2(p.vx,p.vd),-1,1);}if(sketch){p.vx*=0.8;p.vd*=0.8;burst(30,2.5);}
+ const yw=wrapA(a.yaw),off=Math.min(Math.abs(yw),PI-Math.abs(yw)),pf=wrapA(a.pitch);// pf > 0 : penché en arrière (spatules en l'air)
+ const hard=clamp((-impact-6)/9,0,1);// 0 = réception douce, 1 = de très haut / à plat
+ const offMax=1.62-0.75*hard+(pf>0.1?0.2:0)-(pf<-0.2?0.4:0);// de travers : passe en dérapant si on ne vient pas de trop haut et qu'on n'est pas penché en avant
+ const uy=oaUp(a);if(!zen&&uy<0.3){crash('Chute !');return;}
+ if(!zen&&(pf<-1.0||pf>1.35)){crash('Chute !');return;}
+ if(!zen&&off>offMax){crash('Atterrissage de travers');return;}
+ if(!zen&&impact<-17){crash('Réception trop dure');return;}
+ const sketch=pf>0.8||pf<-0.6||off>0.7||uy<0.72;if(zen&&(Math.abs(pf)>1.15||off>offMax)){p.h=clamp(Math.atan2(p.vx,p.vd),-1,1);}
+ if(sketch){const sk=1-0.3*clamp((off-0.5)/1.07,0,1);p.vx*=0.82*sk;p.vd*=0.82*sk;burst(30+off*30,2.5+off*1.5);if(off>0.7)skidSpray(off);}
  {const k=1-clamp(-impact*0.012,0,0.15);p.vx*=k;p.vd*=k;}
  sfx('land');burst(18+Math.min(30,-impact*3),2.2);
- const sw0=a.sw;{// réception : le skieur finit sa rotation dans le sens où il tournait
+ const sw0=a.sw,hOld=p.h,bodyB=hOld+(a.hb||0)+a.yaw+(a.sw?PI:0);
+ if(a.pipe&&a.pflip)p.sw=!p.sw;// half-pipe : on redescend le mur en arrière (le corps a déjà tourné tout seul en l'air)
+ p.h=Math.atan2(p.vx,p.vd);
+ {// réception : le skieur finit sa rotation dans le sens où il tournait
   const dir=Math.sign(a.sr||a.yaw||0);let k=Math.round(a.yaw/PI);if(off>0.35&&dir){k=dir>0?Math.ceil(a.yaw/PI-0.02):Math.floor(a.yaw/PI+0.02);}
-  if(Math.abs(k)%2===1)p.sw=!p.sw;p.rres=clamp(a.yaw-k*PI,-PI,PI);}
+  if(Math.abs(k)%2===1)p.sw=!p.sw;const r0=a.yaw-k*PI,bodyA=p.h+(p.sw?PI:0);// le corps reste continu : l'écart (rotation + changement de direction) se résorbe en dérapant
+  p.rres=clamp(r0+wrapA(bodyB-bodyA-r0),-PI,PI);p.rresK=off>0.6?3.5:7;}
  const spin=Math.round(Math.abs(a.yaw)/PI)*180,flips=Math.round(Math.abs(a.pitch)/TAU);
- const v=Math.hypot(p.vx,p.vd);p.h=Math.atan2(p.vx,p.vd);
+ const v=Math.hypot(p.vx,p.vd);
  const gOk=a.grab>=SC.grabMin;// grab compté seulement s'il est tenu assez longtemps
  if(spin<180&&!flips&&!a.butter&&a.t<SC.airMin)return;// petit saut sans rotation ni flip : ne compte pas (même grabé)
  let n=(sw0&&spin?'Switch ':'')+(a.butter?a.butter+' butter ':'')+(spin?spin+' ':'');
@@ -1218,9 +1267,13 @@ function stepGrind(dt,ix){const g=p.grind,r=g.r;
  const t=g.s/r.L;p.x=r.x0+r.ux*g.s;p.d=r.d0+r.ud*g.s;p.y=ry(r,Math.min(t,1));p.vx=r.ux*g.v;p.vd=r.ud*g.v;p.vy=g.v*rsy(r,Math.min(t,1));
  if(Math.random()<dt*14)sparks();
  if(Math.abs(g.bal)>1){endGrind(false);return;}if(t>=1)endGrind(true);}
-function stepGround(dt,ix,iy){if(p.rres){const k=Math.exp(-7*dt);p.rres=Math.abs(p.rres)<0.01?0:p.rres*k;}const HP=mapId==='pipe';if(HP){const th=pTh(p.ps),sg=Math.sign(p.ps);p.vx+=-GN*Math.sin(th)*sg*dt;p.vd+=GA*dt;if(th>0.05&&p.vx*sg<0)p.vx-=sg*1.2*Math.sin(th)*dt;}else{const [sx,sd]=grad(p.x,p.d);p.vx+=-GN*sx*dt;p.vd+=(GA-GN*sd)*dt;}
- const sp0=Math.hypot(p.vx,p.vd);const press=Math.abs(iy)>0.55&&sp0>2.5;if(press&&!p.bt)p.bt={yaw:0,t:0,type:iy<0?'Nose':'Tail',rate:0};
- if(p.bt){const b=p.bt;b.t+=dt;b.rate+=(ix*5-b.rate)*Math.min(1,8*dt);b.yaw+=b.rate*dt;if(!press)endButter();}
+function stepGround(dt,ix,iy){if(p.rres){const k=Math.exp(-(p.rresK||7)*dt);if(Math.abs(p.rres)>0.5&&Math.random()<dt*20)skidSpray(Math.abs(p.rres)*0.6);p.rres=Math.abs(p.rres)<0.01?0:p.rres*k;}const HP=mapId==='pipe';if(HP){const th=pTh(p.ps),sg=Math.sign(p.ps);p.vx+=-GN*Math.sin(th)*sg*dt;p.vd+=GA*dt;if(th>0.05&&p.vx*sg<0)p.vx-=sg*1.2*Math.sin(th)*dt;}else{const [sx,sd]=grad(p.x,p.d);p.vx+=-GN*sx*dt;p.vd+=(GA-GN*sd)*dt;}
+ const sp0=Math.hypot(p.vx,p.vd);const press=Math.abs(iy)>0.55&&sp0>2.5;if(press&&!p.bt)p.bt={yaw:0,t:0,type:iy<0?'Nose':'Tail',rate:0,load:0};
+ if(p.bt){const b=p.bt;b.t+=dt;b.load=Math.min(1,(b.load||0)+dt*4);// le ski se charge (se plie) avant de pouvoir pivoter
+  b.rate+=(ix*5*(0.35+0.65*b.load)-b.rate)*Math.min(1,(ix?6:4)*dt);const dy=b.rate*dt;b.yaw+=dy;
+  {// pivot autour du bout pressé : il reste planté dans la neige, c'est l'autre bout qui balaie
+   const zp=(b.type==='Nose'?-0.62:0.62)*b.load,Y=p.h+(p.sw?PI:0)+b.yaw;p.x+=zp*Math.cos(Y)*dy;p.d-=zp*Math.sin(Y)*dy;}
+  if(!press)endButter();}
  const carve=Math.max(sp0,1)/11,tw=p.bt?0:ix*Math.max(carve,1.6);p.w=(p.w||0)+(tw-(p.w||0))*Math.min(1,6*dt);p.h+=p.w*dt;const skid=clamp((Math.abs(p.w)-carve)/1.6,0,1);
  if(sp0>1.5){const vh=Math.atan2(p.vx,p.vd);p.h+=wrapA(vh-p.h)*Math.min(1,(HP&&Math.abs(p.ps)>PF+0.3?3:0.5)*dt);}p.h=clamp(p.h,-1.45,1.45);
  const fx=Math.sin(p.h),fd=Math.cos(p.h),rx=fd,rd=-fx;let vf=p.vx*fx+p.vd*fd,vl=p.vx*rx+p.vd*rd;
@@ -1242,20 +1295,27 @@ function stepAir(dt,ix,iy){[ix,iy]=dz([ix,iy]);const a=air;a.t+=dt;p.vd+=GA*dt;c
  else a.yaw+=a.sr*dt;
  a.pitch+=a.fr*dt;
  if(grabHeld){const n=gst.id!==null?grabName(gst.x,gst.y):grabName(ix,iy);a.gt=a.gt||{};a.gt[n]=(a.gt[n]||0)+dt;a.gname=n;a.grab+=dt;}
+ if(a.pipe&&a.hbT!==undefined){const f=clamp(a.t/(a.T*0.85),0,1);a.hb=a.hbT*f*f*(3-2*f);}
+ {// aide à la réception : juste avant de toucher, sans pouce poussé, on se remet un peu droit (il faut quand même viser pour un « propre »)
+  const gy=mapId==='pipe'?pipeY(p.x):surf(p.x,p.d),hh=p.y-gy,tl=p.vy<-0.5?hh/-p.vy:9;
+  if(tl<0.35&&Math.abs(ix)<0.3&&Math.abs(iy)<0.3){const ey=a.yaw-Math.round(a.yaw/PI)*PI,ep=wrapA(a.pitch);
+   if(Math.abs(ey)<0.7&&Math.abs(ey)>0.18)a.yaw-=Math.sign(ey)*Math.min(Math.abs(ey)-0.18,1.8*dt);
+   if(!a.oa&&Math.abs(ep)<0.95&&Math.abs(ep)>0.2)a.pitch-=Math.sign(ep)*Math.min(Math.abs(ep)-0.2,2.2*dt);}}
  p.vy-=GN*AIRG*dt;p.coyote-=dt;}
 function stepPipe(dt){
  if(!p.ground&&p.pg){// on quitte la neige (ollie) : coordonnées dépliées -> réelles
   const th=pTh(p.ps),sg=Math.sign(p.ps)||1,j=p.vy,vs=p.vx;p.x=pX(p.ps);p.y=pY(p.ps);p.vx=vs*Math.cos(th)-sg*Math.sin(th)*j;p.vy=vs*sg*Math.sin(th)+Math.cos(th)*j;p.pg=false;}
  if(p.ground){p.ps+=p.vx*dt;p.d+=p.vd*dt;
   if(Math.abs(p.ps)>=PSM&&p.vx*p.ps>0){const sg=Math.sign(p.ps),vs=Math.abs(p.vx);p.ps=sg*PSM;p.x=sg*(PXL-0.05);p.y=pipeY(p.x);
-   p.vy=Math.min(vs*Math.sin(PTH),11);p.vx=0;p.ground=false;p.pg=false;takeoff();air.pipe=sg;p.coyote=0.12;return;}
+   p.vy=Math.min(vs*Math.sin(PTH),11);p.vx=0;p.ground=false;p.pg=false;takeoff();air.pipe=sg;p.coyote=0.12;
+   {const h0=wrapA(p.h);air.pflip=Math.abs(h0)>PI/4;air.hbT=air.pflip?sg*PI-2*h0:-2*h0;air.T=Math.max(0.4,2*p.vy/(GN*AIRG));air.hb=0;}return;}
   if(Math.abs(p.ps)>PSM)p.ps=Math.sign(p.ps)*PSM;p.x=pX(p.ps);p.y=pY(p.ps);p.vy=0;return;}
  p.x+=p.vx*dt;p.d+=p.vd*dt;p.y+=p.vy*dt;const lim=PXL-0.05;
  if(Math.abs(p.x)>lim){p.x=Math.sign(p.x)*lim;if(p.vx*p.x>0)p.vx=0;}
  if(air&&air.pipe&&p.vx*air.pipe>0)p.vx=0;
  const s=pipeY(p.x);
  if(p.y<=s){const sg=Math.sign(p.x)||1,ps=pS(p.x),th=pTh(ps),vs=p.vx*Math.cos(th)+p.vy*sg*Math.sin(th),vn=-p.vx*sg*Math.sin(th)+p.vy*Math.cos(th);
-  const ap=air&&air.pipe;p.ps=ps;p.y=s;p.vx=vs;p.vy=0;p.pg=true;land(vn);if(ap&&p.crash<=0&&air===null)p.sw=!p.sw;}}
+  const ap=air&&air.pipe;p.ps=ps;p.y=s;p.vx=vs;p.vy=0;p.pg=true;land(vn);}}
 function step(dt){const [ix,iy]=input();const DHm=mapId==='descente';if(DHm&&!DH.done)DH.t+=dt;
  if(mapId==='bigair'&&lay.big&&p.crash<=0&&!p.grind&&p.ground&&!p.stop&&p.d>lay.big.d0+lay.big.tot+3){if(combo.n)bank();p.stop={t:0,done:0,sd:p.x>0.5?-1:p.x<-0.5?1:(Math.random()<.5?-1:1),yaw:p.h};p.bt=null;p.charge=0;}
  if(p.stop){const S=p.stop;S.t+=dt;const sp=Math.hypot(p.vx,p.vd),dec=Math.min(sp,(sp>6?17:11)*dt),k=sp>0?(sp-dec)/sp:0;p.vx*=k;p.vd*=k;
@@ -1327,14 +1387,14 @@ function frame(now){requestAnimationFrame(frame);{const hv=running?'':'hidden',h
  p.landT=Math.max(0,(p.landT||0)-dt*3);pose.land=lerp(pose.land,p.landT,1-Math.exp(-dt*20));
  g=p.grind;let yaw,pitch=0,roll=0;
  if(g){const ga=g.a!==undefined?g.a:g.q;yaw=g.r.ang+ga*PI/2;roll=-g.bal*0.6;pitch=-Math.atan(rsy(g.r,g.s/g.r.L))*Math.cos(ga*PI/2);}
- else if(air){yaw=p.h+air.yaw+(air.sw?PI:0);pitch=air.pitch;roll=-air.sr*0.02;}
+ else if(air){yaw=p.h+(air.hb||0)+air.yaw+(air.sw?PI:0);pitch=air.pitch;roll=-air.sr*0.02;}
  else{yaw=p.h+(p.sw?PI:0)+(p.bt?p.bt.yaw:0)+(p.rres||0);const [sx,sd]=grad(p.x,p.d);pitch=-Math.atan(sx*Math.sin(p.h)+sd*Math.cos(p.h))*(p.sw?-1:1);roll=p.ground&&!p.bt?-ix*0.45*Math.min(1,sp/10)*(p.sw?-1:1):0;if(p.stop)roll=p.stop.sd*0.5*Math.min(1,sp/5);}
  pose.press=lerp(pose.press,p.bt&&!cr?(p.bt.type==='Nose'?1:-1):0,1-Math.exp(-dt*10));
  if(custOn&&studio&&studio.visible){pitch=0;roll=0;}
  pose.lean=lerp(pose.lean,cr?0:roll,1-Math.exp(-dt*8));
  rider.position.set(p.x,p.y,-p.d);
  if(cr){const k=1.7-p.crash;tilt.rotation.x=lerp(tilt.rotation.x,k<0.8?k*9:1.35,0.25);rider.rotation.set(0,-yaw,0);}
- else if(air&&air.oa&&air.th>0.005){rider.rotation.set(0,-(p.h+(air.sw?PI:0)),0);_oaN.set(1,0,0);tilt.quaternion.setFromAxisAngle(UP,-air.ph);_q.setFromAxisAngle(_oaN,air.oa*Math.abs(air.ph)*Math.min(1,air.th/1.2));tilt.quaternion.premultiply(_q);_q.setFromAxisAngle(UP,-(air.yaw-air.ph));tilt.quaternion.premultiply(_q);}
+ else if(air&&air.oa&&air.th>0.005){rider.rotation.set(0,-(p.h+(air.hb||0)+(air.sw?PI:0)),0);_oaN.set(1,0,0);tilt.quaternion.setFromAxisAngle(UP,-air.ph);_q.setFromAxisAngle(_oaN,air.oa*Math.abs(air.ph)*Math.min(1,air.th/1.2));tilt.quaternion.premultiply(_q);_q.setFromAxisAngle(UP,-(air.yaw-air.ph));tilt.quaternion.premultiply(_q);}
  else{tilt.rotation.x=g||air?pitch:0;tilt.rotation.y=0;rider.rotation.set(g||air?0:pitch,-yaw,0);}
  if(mapId==='pipe'){const tb=p.ground&&!cr?(Math.sign(p.ps)||1)*pTh(p.ps):air&&air.pipe?air.pipe*PTH*clamp(1-(p.y-PYL)/1.8,0,1)*(p.vy<0?1:clamp(1-air.t*2.5,0,1)):0;p.bank=lerp(p.bank||0,tb,1-Math.exp(-dt*(p.ground?25:8)));_q.setFromAxisAngle(_Z,p.bank);rider.quaternion.premultiply(_q);}
  poseRider(dt,time);
