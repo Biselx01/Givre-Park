@@ -429,8 +429,8 @@ const mtn=new T.Group();scene.add(mtn);let mtnMat;
 function canvasTex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);const t=new T.CanvasTexture(c);return t;}
 const snowBump=canvasTex(256,256,(g,w,h)=>{const im=g.createImageData(w,h);for(let i=0;i<im.data.length;i+=4){const v=170+Math.random()*85;im.data[i]=im.data[i+1]=im.data[i+2]=v;im.data[i+3]=255;}g.putImageData(im,0,0);});
 snowBump.wrapS=snowBump.wrapT=T.RepeatWrapping;snowBump.repeat.set(30,50);
-const snowNor=new T.TextureLoader().load('data:image/jpeg;base64,'+document.getElementById('snowNor').textContent.trim());snowNor.wrapS=snowNor.wrapT=T.RepeatWrapping;snowNor.repeat.set(3.2,16);
-const snowNorK=snowNor.clone();snowNorK.repeat.set(2,3);
+const snowNor=new T.TextureLoader().load('data:image/jpeg;base64,'+document.getElementById('snowNor').textContent.trim(),()=>{snowNorK.needsUpdate=true;snowNorK2.needsUpdate=true;});snowNor.wrapS=snowNor.wrapT=T.RepeatWrapping;snowNor.repeat.set(3.2,16);
+const snowNorK=snowNor.clone();snowNorK.repeat.set(2,3);const snowNorK2=snowNor.clone();snowNorK2.repeat.set(2,2);
 // velours de dameuse : lignes fines dans le sens de la pente
 const cord=canvasTex(64,256,(g,w,h)=>{g.fillStyle='#fff';g.fillRect(0,0,w,h);for(let x=0;x<w;x+=8){g.fillStyle='rgba(140,155,180,.18)';g.fillRect(x,0,3,h);}
  for(let i=0;i<500;i++){g.fillStyle=`rgba(140,150,170,${Math.random()*0.06})`;g.fillRect(Math.random()*w,Math.random()*h,1+Math.random()*3,2+Math.random()*10);}});
@@ -450,6 +450,7 @@ const trackTexSB=canvasTex(64,8,(g)=>{g.clearRect(0,0,64,8);g.fillStyle='rgba(12
 const M={
  snow:new T.MeshStandardMaterial({vertexColors:true,map:cord,roughness:0.9,bumpMap:snowBump,bumpScale:0.45,normalMap:snowNor,normalScale:new T.Vector2(0.7,0.7)}),
  kick:new T.MeshStandardMaterial({color:'#d3dbe6',roughness:0.85,bumpMap:snowBump,bumpScale:0.3,normalMap:snowNorK,normalScale:new T.Vector2(0.5,0.5)}),
+ kick2:new T.MeshStandardMaterial({vertexColors:true,color:'#f2f5fa',emissive:'#1b2230',roughness:0.88,normalMap:snowNorK2,normalScale:new T.Vector2(1.3,1.3)}),
  dye:new T.MeshStandardMaterial({color:'#d8262c',roughness:0.8}),
  lip:new T.MeshStandardMaterial({color:'#2b6fd6',roughness:0.8}),
  rail:new T.MeshStandardMaterial({color:'#4a5058',roughness:0.35,metalness:0.6}),conc:new T.MeshStandardMaterial({color:'#b9bcc0',roughness:0.95}),
@@ -517,6 +518,8 @@ function kH(k,x,u){const dx=Math.abs(x-k.x);
  if(!k.land||dx>k.wl/2)return -1e9;u-=k.len;const e=k.E?1:clamp((k.wl/2-dx)/1.6,0,1),ed=e*e*(3-2*e);
  const E=k.E||0;if(u<=k.gap)return k.y0-E+(k.ht+E)*ed;u-=k.gap;
  if(u<=k.land){if(k.lp){const f=u/0.25,i=Math.min(k.lp.length-2,f|0),t=f-i;return k.y0-E+(k.lp[i]*(1-t)+k.lp[i+1]*t+E)*ed;}return k.y0+k.ht*(0.5+0.5*Math.cos(PI*u/k.land))*ed;}return -1e9;}
+// flancs en pente du kicker (visuels ; en physique on est repoussé le long du pied, on ne monte pas dessus)
+function kFl(k,x,u){if(u<0||u>k.len||k.E||!k.land&&false)return -1e9;const dx=Math.abs(x-k.x);const tp=k.h*(1-Math.cos(u/k.len*PI/2));if(dx<=k.w/2)return k.y0+tp;const rn=Math.min(2,Math.max(0.8,tp*0.8)),q=(dx-k.w/2)/rn;return q>=1?-1e9:k.y0+tp*(0.5+0.5*Math.cos(PI*q));}
 function surf(x,d){let s=base(x,d);if(lay.inr&&d>INR.d0&&d<INR.d1&&Math.abs(x)<INR.w/2){const h=base(x,d)+ih(d);if(h>s)s=h;}for(let i=0;i<kickers.length;i++){const k=kickers[i],u=d-k.d0;if(u<0||u>k.tot)continue;const h=kH(k,x,u);if(h>s)s=h;}return s;}
 function kOnly(x,d){let s=-1e9,kk=null;for(let i=0;i<kickers.length;i++){const k=kickers[i],u=d-k.d0;if(u<0||u>k.tot)continue;const h=kH(k,x,u);if(h>s){s=h;kk=k;}}return[s,kk];}
 function grad(x,d){const e=0.12;return[(surf(x+e,d)-surf(x-e,d))/(2*e),(surf(x,d)-surf(x,d-e))/e];}
@@ -542,6 +545,13 @@ function profMesh(ck,k,u0,u1,w,mat,lift,thick,xoff,shadow){
  else{const bt=-1-(k.E||0);sh.moveTo(u0,bt);top.forEach(q=>sh.lineTo(q[0],q[1]));sh.lineTo(u1,bt);sh.lineTo(u0,bt);}
  const g=new T.ExtrudeGeometry(sh,{depth:w,bevelEnabled:!thick,bevelThickness:0.15,bevelSize:0.12,bevelSegments:2,curveSegments:1});
  g.rotateY(PI/2);g.translate(k.x+xoff-w/2,k.y0,-k.d0);const m=new T.Mesh(g,mat);m.castShadow=!!shadow;m.receiveShadow=true;ck.g.add(m);}
+/* module en neige sculptée : grille lisse qui suit kH (épaules arrondies, flancs en pente) */
+function kMesh(ck,k,u0,u1,hw,back){const NU=Math.max(6,Math.ceil((u1-u0)/0.35)),xs=[];for(let j=0;j<=40;j++){const a=j/40*2-1;xs.push(Math.sign(a)*Math.pow(Math.abs(a),0.8)*hw);}
+ const pos=[],uv=[],idx=[],rows=[],col=[];for(let i=0;i<=NU;i++)rows.push(u0+(u1-u0)*i/NU+(i===0&&u0>0?0.002:0));if(back)rows.push(u1,u1);
+ rows.forEach((u,i)=>{const d=k.d0+u;for(const o of xs){const x=k.x+o,g=base(x,d)-0.3;let y=(back&&i===rows.length-1)?g:u<=k.len?kFl(k,x,u):kH(k,x,u);if(!(y>g))y=g;else if(y>g+0.1){const fl=Math.abs(o)>(u<=k.len?k.w:k.wl-3)/2,hh=Math.sin(x*2.3+d*1.1)*Math.sin(x*0.9-d*1.9)+0.5*Math.sin(x*5.7-d*4.3);y+=(fl?0.09:0.02)*hh*Math.min(1,(y-g-0.1)*2);}pos.push(x,y,-d);uv.push(o/2.5,(u-y+k.y0)/2.5);{const fl=Math.abs(o)>(u<=k.len?k.w:k.wl-3)/2,lo=clamp((y-g-0.3)/1.2,0,1),c=fl?0.84+0.1*lo:1;col.push(c*0.97,c*0.98,c);}}});
+ const W=xs.length;for(let i=0;i<rows.length-1;i++)for(let j=0;j<W-1;j++){const a=i*W+j,b=a+1,c=a+W,e=c+1;idx.push(a,c,b,b,c,e);}
+ const ge=new T.BufferGeometry();ge.setAttribute('position',new T.Float32BufferAttribute(pos,3));ge.setAttribute('uv',new T.Float32BufferAttribute(uv,2));ge.setAttribute('color',new T.Float32BufferAttribute(col,3));ge.setIndex(idx);ge.computeVertexNormals();
+ const m=new T.Mesh(ge,M.kick2);m.castShadow=m.receiveShadow=true;ck.g.add(m);}
 function addKicker(ck,x,d,S,jump){
  const k={x,d0:d,len:S.len,h:S.h,w:S.w,y0:base(x,d)+(S.E||0),E:S.E||0,ck:ck.i,land:0,gap:0,ht:0,wl:0};
  if(jump&&S.E){// réception à pente constante : arrondi en haut, pente raide, transition en bas
@@ -549,9 +559,9 @@ function addKicker(ck,x,d,S,jump){
   let y=S.ht;const du=0.025;lp[0]=y;for(let j=1,u=0;j<n;j++){for(let q=0;q<10;q++){u+=du;y-=sl*ss(0,a,u)*(1-ss(S.land-b,S.land,u))*du;}lp[j]=y;}
   const err=lp[Math.min(n-1,Math.round(S.land/0.25))]+S.E;for(let j=0;j<n;j++)lp[j]-=err*Math.min(1,j*0.25/S.land);k.lp=lp;}
  if(jump)Object.assign(k,{land:S.land,gap:S.gap,ht:S.ht,wl:S.w+4});k.tot=k.len+k.gap+k.land;kickers.push(k);ck.k.push(k);
- profMesh(ck,k,0,k.len,k.w,M.kick,0,0,0,true);
- if(jump){profMesh(ck,k,k.len,k.tot,k.wl,M.kick,0,0,0,false);
-  for(const sx of[-1,1]){profMesh(ck,k,0,k.len,0.2,M.dye,0.04,0.08,sx*(k.w/2-0.3),false);profMesh(ck,k,k.len,k.tot-2,0.2,M.dye,0.04,0.08,sx*(k.wl/2-1.7),false);}
+ if(k.E){profMesh(ck,k,0,k.len,k.w,M.kick,0,0,0,true);if(jump)profMesh(ck,k,k.len,k.tot,k.wl,M.kick,0,0,0,false);}
+ else{kMesh(ck,k,0,k.len,k.w/2+2.3,true);if(jump)kMesh(ck,k,k.len,k.tot,k.wl/2+0.4,false);}
+ if(jump){if(k.E)for(const sx of[-1,1]){profMesh(ck,k,0,k.len,0.2,M.dye,0.04,0.08,sx*(k.w/2-0.3),false);profMesh(ck,k,k.len,k.tot-2,0.2,M.dye,0.04,0.08,sx*(k.wl/2-1.7),false);}
   const ang=Math.atan(S.h*PI/2/S.len),lip=new T.Mesh(new T.BoxGeometry(S.w,0.04,0.2),M.lip);lip.position.set(x,k.y0+S.h+0.03,-(d+S.len)+0.12);lip.rotation.x=ang;ck.g.add(lip);
   const kn=new T.Mesh(new T.BoxGeometry(k.wl-0.6,0.03,0.18),M.lip);kn.position.set(x,k.y0+k.ht+0.02,-(d+k.len+k.gap));ck.g.add(kn);}
  return k;}
@@ -1270,7 +1280,8 @@ function step(dt){const [ix,iy]=input();const DHm=mapId==='descente';if(DHm&&!DH
  const x0=p.x,d0=p.d;p.x+=p.vx*dt;p.d+=p.vd*dt;
  let kst=false;if(p.ground&&mapId!=='pipe'){const[kn,kk]=kOnly(p.x,p.d);if(kk&&kn>p.y-0.3){const[ko]=kOnly(x0,p.d),bx=base(x0,p.d),lo=Math.max(ko,bx);
   if(kn>p.y+0.25&&lo<=p.y+0.25||kn-lo>1.0*Math.abs(p.x-x0)+0.002&&kn>bx+0.2){p.x=x0;p.vx*=-0.15;}
-  else if(kn>p.y+0.25){const[kb]=kOnly(x0,d0);if(kb<=p.y+0.25){if(kn>p.y+0.55){const dir=Math.sign(p.x-kk.x)||1;p.d=d0;p.vd*=0.4;p.vx=dir*Math.max(Math.abs(p.vx),3);sfx('land');}}else{const dir=Math.sign(p.x-kk.x)||1;p.x=x0+dir*6*dt;p.vx=dir*Math.max(Math.abs(p.vx),2);kst=true;}}}}
+  else if(kn>p.y+0.25){const[kb]=kOnly(x0,d0);if(kb<=p.y+0.25){const dir=Math.sign(p.x-kk.x)||1;if(kn>p.y+0.55){p.d=d0;p.vd*=0.4;p.vx=dir*Math.max(Math.abs(p.vx),3);sfx('land');}else{let n=0;while(n++<30&&kOnly(p.x,p.d)[0]>p.y+0.25)p.x+=dir*0.08;if(p.vx*dir<1.5)p.vx=dir*1.5;}}else{const dir=Math.sign(p.x-kk.x)||1;p.x=x0+dir*6*dt;p.vx=dir*Math.max(Math.abs(p.vx),2);kst=true;}}}}
+ if(p.ground&&!kst&&mapId!=='pipe')for(const k of kickers){const u=p.d-k.d0;if(u<0||u>k.len||k.E)continue;const dx=p.x-k.x;if(Math.abs(dx)<=k.w/2)continue;if(kFl(k,p.x,u)<=p.y+0.12)continue;const dir=Math.sign(dx);let n=0;while(n++<30&&kFl(k,p.x,u)>p.y+0.12)p.x+=dir*0.08;if(p.vx*dir<1.5)p.vx=dir*1.5;}
  if(DHm){// filets au bord : on rebondit et on perd de la vitesse
   const c=cx(p.d),xl=p.x-c,lim=DH.hw+0.6;if(Math.abs(xl)>lim){const sg=Math.sign(xl),k=cxd(p.d),vr=p.vx-k*p.vd;p.x=c+sg*lim;if(vr*sg>0){p.vx=k*p.vd-vr*0.3;p.vd*=0.94;if(DH.t-(DH.netT||-9)>1.2){DH.netT=DH.t;toast('Le filet !','bad');sfx('land');}}}
   // portes : passer entre les deux piquets, sinon pénalité
@@ -1280,11 +1291,11 @@ function step(dt){const [ix,iy]=input();const DHm=mapId==='descente';if(DHm&&!DH
  if(mapId==='bigair'&&lay.big&&!p.crash){const k=lay.big,u=p.d-k.d0;if(u>INR.d1+15-k.d0&&u<k.tot+1){const hw=(u<k.len?k.w:k.wl)/2-0.45;if(Math.abs(p.x-k.x)>hw){p.x=k.x+clamp(p.x-k.x,-hw,hw);p.vx*=-0.2;}}}// bords rembourrés de la table et de la réception : on ne passe pas à travers
  const s=surf(p.x,p.d),[sx,sd]=grad(p.x,p.d),vyS=p.vx*sx+p.vd*sd;
  if(p.ground){const ny=p.y+p.vy*dt;
-  if(kst){p.y=Math.max(p.y,base(p.x,p.d));p.vy=0;}else if(s>ny-0.12){if(s-p.y>0.55&&!zen){crash('Dans le module !');return;}p.y=s;p.vy=clamp(p.vx*sx,-1.2,1.2)+p.vd*sd;}
+  if(kst){p.y=Math.max(p.y,base(p.x,p.d));p.vy=0;}else if(s>ny-0.12){if(s-p.y>0.55&&!zen){crash('Dans le module !');return;}p.y=s;p.vy=clamp(p.vx*sx,-1.2,1.2)+p.vd*(sd>0.8?0:Math.max(sd,-1.2));}
   else{p.y=ny;p.ground=false;takeoff();p.coyote=0.2;}
   for(const r of rails){const rx=p.x-r.x0,rd=p.d-r.d0,t=(rx*r.ux+rd*r.ud)/r.L;if(t<0.02||t>1)continue;if(Math.abs(rx*r.ud-rd*r.ux)>r.tol*0.7)continue;if(p.y<ry(r,t)-0.3&&!zen){crash('Accroché !');return;}}
  }else{p.y+=p.vy*dt;
-  if(p.y<=s){p.y=s;const vyC=clamp(p.vx*sx,-1.2,1.2)+p.vd*sd,imp=p.vy-vyS;p.vy=vyC;land(imp);}
+  if(p.y<=s){p.y=s;const vyC=clamp(p.vx*sx,-1.2,1.2)+p.vd*(sd>0.8?0:Math.max(sd,-1.2)),imp=p.vy-vyS;p.vy=vyC;land(imp);}
   else if(p.railCd<=0){for(const r of rails){const rx=p.x-r.x0,rd=p.d-r.d0,t=(rx*r.ux+rd*r.ud)/r.L;if(t<0||t>0.97)continue;if(Math.abs(rx*r.ud-rd*r.ux)>r.tol)continue;const yr=ry(r,t);if(p.y<yr-0.3||p.y>yr+0.6||p.vy>7)continue;p.y=yr;startGrind(r,t);break;}}}
  if(p.ground||p.grind)for(const tr of trees){if(Math.abs(tr.d-p.d)<tr.r&&Math.hypot(tr.x-p.x,tr.d-p.d)<tr.r){crash(tr.m||'Le sapin !');return;}}
  if(!p.ground&&!p.grind)for(const tr of trees){if(Math.abs(tr.d-p.d)<tr.r&&Math.hypot(tr.x-p.x,tr.d-p.d)<tr.r&&p.y-base(tr.x,tr.d)<(tr.h||4)){crash(tr.m||'Le sapin !');return;}}}
@@ -1294,7 +1305,7 @@ const camPos=new T.Vector3(),camLook=new T.Vector3(),tmp=new T.Vector3(),tmp2=ne
 function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 addEventListener('resize',resize);resize();
 let last=performance.now(),acc=0,time=0,menuT=0;const _cr=new T.Vector3();
-function frame(now){requestAnimationFrame(frame);{const hv=running?'':'hidden',he=document.getElementById('hud');if(he.style.visibility!==hv)he.style.visibility=hv;}let dt=Math.min(0.1,(now-last)/1000);last=now;if(paused)dt=0;time+=dt;
+function frame(now){requestAnimationFrame(frame);{const hv=running?'':'hidden',he=document.getElementById('hud');if(he.style.visibility!==hv)he.style.visibility=hv;}let dt=Math.min(0.1,(now-last)/1000);last=now;if(paused||window.__frz)dt=0;time+=dt;
  const live=running&&!paused&&!rpv;if(rpv&&running&&!paused)rpv.t+=dt;
  if(live){acc+=dt;while(acc>=1/120-1e-9){step(1/120);acc-=1/120;runT+=1/120;}manageChunks();
   if(combo.n&&(p.ground&&!p.grind)&&p.crash<=0){combo.t-=dt;if(combo.t<=0)bank();}
